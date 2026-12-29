@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GapSync</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>GapSync</h1>
+<nav><button id="tabLearn">Learn</button> <button id="tabPort">Portfolio</button></nav>
+<main id="learn">
+  <section>
+    <label>Syllabus (leave empty for the demo one, or paste yours)</label>
+    <textarea id="syllabus"></textarea>
+    <label>Target role</label> <select id="role"></select>
+    <label>Exam date</label> <input type="date" id="exam">
+    <span id="badge"></span>
+    <button id="go">Find my gap</button>
+  </section>
+  <section id="dash" hidden>
+    <h2>Readiness: <span id="score"></span>%</h2>
+    <progress id="meter" max="100"></progress>
+    <div class="cols">
+      <div><h3>Covered</h3><ul id="covered"></ul></div>
+      <div><h3>Missing</h3><ul id="missing"></ul></div>
+      <div><h3>Outdated</h3><ul id="outdated"></ul></div>
+    </div>
+  </section>
+  <section id="taskCard" hidden>
+    <div id="tasks"></div>
+    <h2 id="taskTitle"></h2>
+    <p id="taskText"></p>
+    <textarea id="proof" placeholder="Paste your code here"></textarea>
+    <button id="done">Done</button> <button id="stuck">Stuck</button>
+    <button id="skip">Skipped</button>
+    <p id="feedback"></p>
+  </section>
+  <section id="video" hidden>
+    <div id="slide"></div>
+    <p id="caption"></p>
+    <p id="time"></p>
+    <button id="play">Play</button> <button id="pause">Pause and Ask Doubt</button>
+    <button id="still">Still Stuck</button>
+    <div>
+      <button class="chip">Give an analogy</button>
+      <button class="chip">Smaller example</button>
+      <button class="chip">Why for a job?</button>
+      <input id="question" placeholder="Type your doubt"> <button id="ask">Ask</button>
+      <p id="answer"></p>
+    </div>
+  </section>
+</main>
+<main id="portfolio" hidden>
+  <h2>Proof Portfolio</h2><ul id="proofs"></ul>
+  <h2>Saved Doubt Notes</h2><ul id="notes"></ul>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
