@@ -1,2 +1,8 @@
-{"name": "Anna University CSE",
- "topics": ["Python basics", "C programming", "Data structures", "DBMS", "Visual Basic"]}
+{
+  "topics": [
+    "Python: loops, functions, lists, files",
+    "Calculus: differentiation",
+    "Applied Chemistry",
+    "Technical English"
+  ]
+}

@@ -1,19 +1,14 @@
 import json
 import os
-import tempfile
 from datetime import date
-
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, redirect, request
+import auth
+from db import get_db
 
 app = Flask(__name__, static_folder="../frontend", static_url_path="")
+auth.setup(app)
 MODEL = os.getenv("MODEL", "gemini-flash-latest")
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-notes, proofs, passed = [], [], set()  # in memory: resets on restart
-
-
-def load(name):
-    with open(os.path.join(DATA, name), encoding="utf-8") as f:
-        return json.load(f)
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024  # 100 KB
 
 
 def ask_ai(prompt, as_json=False):
@@ -34,28 +29,42 @@ def ask_ai(prompt, as_json=False):
 
 
 def find_topic(topic_id):
-    return next(t for t in load("topics.json") if t["id"] == topic_id)
+    doc = get_db().topics.find_one({"id": topic_id}, {"_id": 0})
+    if not doc:
+        raise KeyError(f"Unknown topic: {topic_id}")
+    return doc
+
+
+def user_progress_doc(username):
+    db = get_db()
+    doc = db.user_progress.find_one({"username": username})
+    if not doc:
+        doc = {"username": username, "proofs": [], "notes": [], "passed": []}
+        db.user_progress.insert_one(doc)
+    return doc
 
 
 @app.get("/")
 def home():
-    return app.send_static_file("index.html")
+    return redirect("/app.html" if auth.current_user() else "/login.html")
+
+
+@app.get("/login.html")
+def login_page():
+    return app.send_static_file("login.html")
+
+
+@app.get("/app.html")
+def app_page():
+    if not auth.current_user():
+        return redirect("/login.html")
+    return app.send_static_file("app.html")
 
 
 @app.get("/roles")
 def roles():
-    return jsonify(sorted({j["role"] for j in load("jobs.json")}))
-
-# Syllabus upload
-app.config["MAX_CONTENT_LENGTH"] = 100 * 1024  # 100 KB
-
-
-def save_syllabus(data):
-    # write a temporary file first, so a failed save cannot damage the old one
-    fd, temp = tempfile.mkstemp(dir=DATA, suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    os.replace(temp, os.path.join(DATA, "syllabus.json"))
+    rows = list(get_db().jobs.find({}, {"_id": 0, "role": 1}))
+    return jsonify(sorted({r["role"] for r in rows}))
 
 
 @app.post("/upload-syllabus")
@@ -72,15 +81,16 @@ def upload_syllabus():
             or not all(isinstance(t, str) and 0 < len(t.strip()) <= 500 for t in topics)):
         return jsonify({"error": 'Use this shape: {"topics": ["Python", "SQL"]}'}), 400
     topics = [t.strip() for t in topics]
-    save_syllabus({"topics": topics})
+    auth.save_user_syllabus_topics(topics)
     return jsonify({"topics": topics})
 
-# Gap finder
+
 @app.post("/analyze-gap")
 def analyze_gap():
-    body = request.get_json()
-    syllabus = body.get("syllabus") or ", ".join(load("syllabus.json")["topics"])
-    jobs = [j for j in load("jobs.json") if j["role"] == body["role"]]
+    body = request.get_json() or {}
+    role = body.get("role", "")
+    syllabus = body.get("syllabus") or ", ".join(auth.get_user_syllabus_topics())
+    jobs = list(get_db().jobs.find({"role": role}, {"_id": 0}))
     prompt = (f"Syllabus: {syllabus}\nJob ads: {json.dumps(jobs)}\n"
               "Return JSON with three lists of short strings: "
               "covered_skills (job skills the syllabus teaches), "
@@ -95,10 +105,13 @@ def analyze_gap():
         return jsonify(result)
     except Exception as e:
         print("AI failed:", e)
-        return jsonify({**load("fallback.json")[body["role"]], "backup": True})
+        fb = get_db().fallback.find_one({"_id": "default"}, {"_id": 0}) or {}
+        sample = fb.get("roles", {}).get(role, {
+            "covered_skills": [], "missing_skills": [], "outdated_skills": [], "readiness_score": 0
+        })
+        return jsonify({**sample, "backup": True})
 
 
-# Exam-aware plan
 def exam_mode(exam_date):
     if not exam_date:
         return "Normal Mode"
@@ -113,16 +126,15 @@ def exam_mode(exam_date):
 @app.get("/get-daily-plan")
 def daily_plan():
     mode = exam_mode(request.args.get("exam_date"))
-    topics = load("topics.json")
+    topics = list(get_db().topics.find({}, {"_id": 0}))
     if mode == "Exam Shield":
-        topics = sorted(topics, key=lambda t: not t["syllabus_overlap"])
+        topics = sorted(topics, key=lambda t: not t.get("syllabus_overlap", False))
     count = 2 if mode == "Normal Mode" else 1
     tasks = [{"id": t["id"], "title": t["title"], "task": t["task"],
               "video_unlocked": False} for t in topics[:count]]
     return jsonify({"mode": mode, "tasks": tasks})
 
 
-# Video, doubts, proof, step-down
 @app.post("/mark-stuck")
 def mark_stuck():
     t = find_topic(request.get_json()["topic_id"])
@@ -139,7 +151,12 @@ def ask_doubt():
     except Exception as e:
         print("AI failed:", e)
         answer = "I cannot reach the AI now. Read this again: " + b["caption"]
-    notes.append({"topic": b["topic"], "question": b["question"], "answer": answer})
+    user = auth.current_user()
+    user_progress_doc(user)
+    get_db().user_progress.update_one(
+        {"username": user},
+        {"$push": {"notes": {"topic": b["topic"], "question": b["question"], "answer": answer}}}
+    )
     return jsonify({"answer": answer})
 
 
@@ -156,19 +173,32 @@ def check_proof():
     except Exception as e:
         print("AI failed:", e)
         return jsonify({"passed": False, "feedback": "Checker is offline.", "bonus": 0})
+    user = auth.current_user()
+    prog = user_progress_doc(user)
+    passed_set = set(prog.get("passed", []))
     bonus = 0
-    if r["passed"] and t["id"] not in passed:
-        passed.add(t["id"])
-        proofs.append({"title": t["title"], "proof": b["proof"]})
+    if r["passed"] and t["id"] not in passed_set:
         bonus = 5
+        get_db().user_progress.update_one(
+            {"username": user},
+            {
+                "$addToSet": {"passed": t["id"]},
+                "$push": {"proofs": {"title": t["title"], "proof": b["proof"]}},
+            }
+        )
     return jsonify({**r, "bonus": bonus})
 
 
 @app.post("/step-down")
 def step_down():
     t = find_topic(request.get_json()["topic_id"])
-    notes.append({"topic": t["title"], "question": "Still stuck",
-                  "answer": "Revise: " + t["warmup"]})
+    user = auth.current_user()
+    user_progress_doc(user)
+    get_db().user_progress.update_one(
+        {"username": user},
+        {"$push": {"notes": {"topic": t["title"], "question": "Still stuck",
+                              "answer": "Revise: " + t["warmup"]}}}
+    )
     return jsonify({"level": 1, "task": t["warmup"]})
 
 
@@ -181,10 +211,10 @@ def check_warmup():
     return jsonify({"passed": ok, "feedback": text, "bonus": 0})
 
 
-# Portfolio
 @app.get("/portfolio")
 def portfolio():
-    return jsonify({"proofs": proofs, "notes": notes})
+    prog = user_progress_doc(auth.current_user())
+    return jsonify({"proofs": prog.get("proofs", []), "notes": prog.get("notes", [])})
 
 
 if __name__ == "__main__":

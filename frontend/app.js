@@ -4,10 +4,16 @@ let topic, script = [], index = 0, playing = false, warmup = false;
 async function api(url, body) {
   const options = body ? {
     method: "POST",
-    headers: {"Content-Type": "application/json"},
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify(body)
-  } : {};
+  } : { credentials: "include" };
+
   const r = await fetch(url, options);
+  if (r.status === 401) {
+    window.location.replace("/login.html");
+    throw new Error("Please log in first.");
+  }
   if (!r.ok) throw new Error("Server error " + r.status);
   return r.json();
 }
@@ -44,9 +50,9 @@ function openTask(t) {
 
 // Day 1: plan and gap
 async function refreshPlan() {
-  const plan = await api("/get-daily-plan?exam_date=" + $("exam").value);
+  const plan = await api("/get-daily-plan?exam_date=" + encodeURIComponent($("exam").value));
   $("badge").textContent = plan.mode;
-  const colours = {"Exam Shield": "#fca5a5", "Light Mode": "#fde68a"};
+  const colours = { "Exam Shield": "#fca5a5", "Light Mode": "#fde68a" };
   $("badge").style.background = colours[plan.mode] || "#bbf7d0";
   $("tasks").replaceChildren(...plan.tasks.map(t => {
     const b = document.createElement("button");
@@ -59,10 +65,18 @@ async function refreshPlan() {
 
 async function uploadSyllabus() {
   const file = $("syllabusFile").files[0];
-  if (!file) return "";  // no file: the server uses its saved syllabus.json
+  if (!file) return ""; // no file: server uses the user's saved MongoDB syllabus or default
   const form = new FormData();
   form.append("file", file);
-  const r = await fetch("/upload-syllabus", {method: "POST", body: form});
+  const r = await fetch("/upload-syllabus", {
+    method: "POST",
+    credentials: "include",
+    body: form
+  });
+  if (r.status === 401) {
+    window.location.replace("/login.html");
+    throw new Error("Please log in first.");
+  }
   if (r.status === 413) throw new Error("File is too big (100 KB limit).");
   const data = await r.json();
   if (!r.ok) throw new Error(data.error);
@@ -73,7 +87,7 @@ $("go").onclick = async () => {
   $("go").textContent = "Thinking...";
   try {
     const syllabus = await uploadSyllabus();
-    const g = await api("/analyze-gap", {role: $("role").value, syllabus});
+    const g = await api("/analyze-gap", { role: $("role").value, syllabus });
     list("covered", g.covered_skills);
     list("missing", g.missing_skills);
     list("outdated", g.outdated_skills);
@@ -111,7 +125,7 @@ function speak() {
 }
 
 $("stuck").onclick = async () => {
-  const r = await api("/mark-stuck", {topic_id: topic.id});
+  const r = await api("/mark-stuck", { topic_id: topic.id });
   script = r.slides;
   index = 0;
   $("video").hidden = false;
@@ -129,8 +143,12 @@ async function askDoubt(question) {
   stopVoice();
   $("answer").textContent = "Thinking...";
   const s = script[index];
-  const r = await api("/ask-doubt",
-    {topic: topic.title, timestamp: s.time, caption: s.caption, question});
+  const r = await api("/ask-doubt", {
+    topic: topic.title,
+    timestamp: s.time,
+    caption: s.caption,
+    question
+  });
   $("answer").textContent = r.answer;
 }
 $("ask").onclick = () => askDoubt($("question").value);
@@ -139,19 +157,19 @@ document.querySelectorAll(".chip").forEach(c => {
 });
 
 $("still").onclick = async () => {
-  const r = await api("/step-down", {topic_id: topic.id});
+  const r = await api("/step-down", { topic_id: topic.id });
   warmup = true;
   stopVoice();
   $("taskTitle").textContent = "Level 1 warm-up";
   $("taskText").textContent = r.task;
   $("proof").value = "";
   $("feedback").textContent = "";
-  $("taskCard").scrollIntoView({behavior: "smooth"});
+  $("taskCard").scrollIntoView({ behavior: "smooth" });
 };
 
 $("done").onclick = async () => {
   const url = warmup ? "/check-warmup" : "/check-proof";
-  const r = await api(url, {topic_id: topic.id, proof: $("proof").value});
+  const r = await api(url, { topic_id: topic.id, proof: $("proof").value });
   $("feedback").textContent = r.feedback;
   if (r.bonus) showScore(Math.min(100, Number($("score").textContent) + r.bonus));
   if (warmup && r.passed) {
@@ -168,12 +186,5 @@ $("tabPort").onclick = async () => {
   list("notes", p.notes.map(x => x.topic + " | " + x.question + " | " + x.answer));
   $("learn").hidden = true;
   $("portfolio").hidden = false;
-};
-$("tabLearn").onclick = () => {
-  $("learn").hidden = false;
-  $("portfolio").hidden = true;
-};
-
-window.addEventListener("unhandledrejection", e => alert(e.reason.message));
-
-api("/roles").then(rs => rs.forEach(r => $("role").add(new Option(r))));
+  $("tabPort").classList.add("active");
+  $("tabLearn").classList.remove("active");

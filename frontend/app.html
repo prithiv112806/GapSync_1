@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GapSync — Bridge Your Skill Gap</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>GapSync</h1>
+    </div>
+  </header>
+
+  <div id="app" class="app-shell">
+    <div class="app-bar">
+      <nav class="tabs">
+        <button id="tabLearn" class="tab active">Learn</button>
+        <button id="tabPort" class="tab">Portfolio</button>
+      </nav>
+      <div id="userControls" class="user-controls">
+        <span id="who" class="user-pill"></span>
+        <button id="logoutBtn" class="btn btn-ghost">Log out</button>
+      </div>
+    </div>
+
+    <main id="learn" class="grid-layout">
+      <section class="card hero-card">
+        <h2>Find my gap</h2>
+        <p class="muted">Select your target role and upload your syllabus JSON to analyze readiness.</p>
+        <div class="form-row">
+          <select id="role" aria-label="Target role"></select>
+          <label class="file-label">
+            <span>Syllabus file (.json)</span>
+            <input type="file" id="syllabusFile" accept=".json">
+          </label>
+          <button id="go" class="btn btn-primary">Find my gap</button>
+        </div>
+      </section>
+
+      <section id="dash" class="card" hidden>
+        <div class="score-header">
+          <div>
+            <h2>Readiness Score</h2>
+            <p class="muted">Based on your target role vs. syllabus</p>
+          </div>
+          <div class="score-value"><span id="score">0</span><small>/100</small></div>
+        </div>
+        <meter id="meter" min="0" max="100" value="0"></meter>
+        <p id="backup" class="alert-banner" hidden>AI is offline: showing a saved sample result, not your syllabus.</p>
+
+        <div class="gap-columns">
+          <div class="gap-col covered">
+            <h3>Covered</h3>
+            <ul id="covered"></ul>
+          </div>
+          <div class="gap-col missing">
+            <h3>Missing</h3>
+            <ul id="missing"></ul>
+          </div>
+          <div class="gap-col outdated">
+            <h3>Outdated</h3>
+            <ul id="outdated"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="taskCard" class="card" hidden>
+        <div class="task-meta">
+          <label class="inline-label">Exam date <input type="date" id="exam"></label>
+          <span id="badge" class="badge"></span>
+        </div>
+
+        <div id="tasks" class="task-strip"></div>
+
+        <div class="task-body">
+          <h3 id="taskTitle"></h3>
+          <p id="taskText" class="muted"></p>
+          <textarea id="proof" rows="3" placeholder="Write your answer or proof here..."></textarea>
+          <div class="btn-row">
+            <button id="done" class="btn btn-primary">Done</button>
+            <button id="stuck" class="btn btn-secondary">I'm stuck</button>
+            <button id="skip" class="btn btn-ghost">Skip</button>
+          </div>
+          <p id="feedback" class="msg"></p>
+        </div>
+
+        <div id="video" class="video-panel" hidden>
+          <div class="video-header">
+            <span class="live-tag">AI Tutor</span>
+            <small id="time"></small>
+          </div>
+          <pre id="slide" class="slide-box"></pre>
+          <p id="caption" class="caption-text"></p>
+
+          <div class="btn-row">
+            <button id="play" class="btn btn-primary">Play</button>
+            <button id="pause" class="btn btn-secondary">Pause and ask</button>
+          </div>
+
+          <div class="chip-row">
+            <button class="chip">Give an analogy</button>
+            <button class="chip">Smaller example</button>
+            <button class="chip">Why for a job?</button>
+          </div>
+
+          <div class="ask-row">
+            <input id="question" placeholder="Type your doubt...">
+            <button id="ask" class="btn btn-primary">Ask doubt</button>
+          </div>
+          <p id="answer" class="answer-box"></p>
+          <button id="still" class="btn btn-ghost">Still stuck</button>
+        </div>
+      </section>
+    </main>
+
+    <main id="portfolio" class="grid-layout" hidden>
+      <section class="card">
+        <h2>My proofs</h2>
+        <ul id="proofs" class="clean-list"></ul>
+      </section>
+      <section class="card">
+        <h2>My doubt notes</h2>
+        <ul id="notes" class="clean-list"></ul>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
+```[cite: 10]
