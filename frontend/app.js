@@ -57,11 +57,23 @@ async function refreshPlan() {
   openTask(plan.tasks[0]);
 }
 
+async function uploadSyllabus() {
+  const file = $("syllabusFile").files[0];
+  if (!file) return "";  // no file: the server uses its saved syllabus.json
+  const form = new FormData();
+  form.append("file", file);
+  const r = await fetch("/upload-syllabus", {method: "POST", body: form});
+  if (r.status === 413) throw new Error("File is too big (100 KB limit).");
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data.topics.join(", ");
+}
+
 $("go").onclick = async () => {
   $("go").textContent = "Thinking...";
   try {
-    const g = await api("/analyze-gap",
-      {role: $("role").value, syllabus: $("syllabus").value});
+    const syllabus = await uploadSyllabus();
+    const g = await api("/analyze-gap", {role: $("role").value, syllabus});
     list("covered", g.covered_skills);
     list("missing", g.missing_skills);
     list("outdated", g.outdated_skills);

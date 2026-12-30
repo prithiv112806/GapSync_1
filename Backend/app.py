@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 from datetime import date
 
 from flask import Flask, jsonify, request
@@ -45,6 +46,34 @@ def home():
 def roles():
     return jsonify(sorted({j["role"] for j in load("jobs.json")}))
 
+# Syllabus upload
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024  # 100 KB
+
+
+def save_syllabus(data):
+    # write a temporary file first, so a failed save cannot damage the old one
+    fd, temp = tempfile.mkstemp(dir=DATA, suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(temp, os.path.join(DATA, "syllabus.json"))
+
+
+@app.post("/upload-syllabus")
+def upload_syllabus():
+    file = request.files.get("file")
+    if not file or not file.filename.lower().endswith(".json"):
+        return jsonify({"error": "Choose a .json file."}), 400
+    try:
+        data = json.loads(file.read().decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return jsonify({"error": "This file is not valid JSON."}), 400
+    topics = data.get("topics") if isinstance(data, dict) else None
+    if (not isinstance(topics, list) or not 1 <= len(topics) <= 200
+            or not all(isinstance(t, str) and 0 < len(t.strip()) <= 500 for t in topics)):
+        return jsonify({"error": 'Use this shape: {"topics": ["Python", "SQL"]}'}), 400
+    topics = [t.strip() for t in topics]
+    save_syllabus({"topics": topics})
+    return jsonify({"topics": topics})
 
 # Gap finder
 @app.post("/analyze-gap")
