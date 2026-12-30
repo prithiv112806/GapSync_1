@@ -1,0 +1,6 @@
+[
+ {"role": "Python Developer",
+  "skills": ["Python", "SQL", "Git", "REST API", "Data structures"]},
+ {"role": "Web Developer",
+  "skills": ["HTML", "CSS", "JavaScript", "Git", "REST API"]}
+]

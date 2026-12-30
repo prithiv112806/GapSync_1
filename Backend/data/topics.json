@@ -1,0 +1,24 @@
+[
+ {"id": "git", "title": "Git basics", "syllabus_overlap": false,
+  "task": "Write the 3 commands that save and upload your code.",
+  "warmup": "Fill in the blank: git ____ -m 'first save'", "warmup_answer": "commit",
+  "slides": [
+   {"time": "0:00", "code": "git add .", "caption": "Add picks the files to save."},
+   {"time": "0:15", "code": "git commit -m 'save'", "caption": "Commit takes a snapshot."},
+   {"time": "0:30", "code": "git push", "caption": "Push uploads it to GitHub."}
+  ]},
+ {"id": "sql", "title": "SQL SELECT", "syllabus_overlap": true,
+  "task": "Write a query to get names of students with marks above 50.",
+  "warmup": "Fill in the blank: SELECT name ____ students;", "warmup_answer": "from",
+  "slides": [
+   {"time": "0:00", "code": "SELECT name FROM students;", "caption": "SELECT picks columns."},
+   {"time": "0:15", "code": "WHERE marks > 50", "caption": "WHERE keeps only matching rows."}
+  ]},
+ {"id": "rest", "title": "REST API", "syllabus_overlap": false,
+  "task": "Write a Flask route /hello that returns a JSON greeting.",
+  "warmup": "Fill in the blank: the method that reads data is ____", "warmup_answer": "get",
+  "slides": [
+   {"time": "0:00", "code": "GET /students", "caption": "GET asks the server for data."},
+   {"time": "0:15", "code": "POST /students", "caption": "POST sends new data."}
+  ]}
+]
