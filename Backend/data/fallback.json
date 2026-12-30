@@ -1,4 +1,4 @@
-{"covered_skills": ["Python", "SQL", "Data structures"],
- "missing_skills": ["Git", "REST API"],
- "outdated_skills": ["Visual Basic"],
- "readiness_score": 60}
+{
+  "Python Developer": {"covered_skills": ["Python"], "missing_skills": ["SQL", "Git", "Flask"], "outdated_skills": [], "readiness_score": 25},
+  "Web Developer": {"covered_skills": [], "missing_skills": ["HTML", "CSS", "Git"], "outdated_skills": [], "readiness_score": 0}
+}
