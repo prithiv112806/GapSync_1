@@ -200,13 +200,38 @@ async function askDoubt(question) {
   stopVoice();
   $("answer").textContent = "Thinking...";
   const s = script[index] || {};
-  const r = await api("/ask-doubt", {
-    topic: topic?.title || "General",
-    timestamp: s.time || "",
-    caption: s.caption || "",
-    question
-  });
-  $("answer").textContent = r?.answer || "";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const r = await fetch("/ask-doubt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      signal: controller.signal,
+      body: JSON.stringify({
+        topic: topic?.title || "General",
+        timestamp: s.time || "",
+        caption: s.caption || "",
+        question
+      })
+    });
+    if (r.status === 401) {
+      window.location.replace("/login.html");
+      return;
+    }
+    const data = await r.json();
+    if (!r.ok) {
+      $("answer").textContent = data?.error || "Could not get an answer.";
+      return;
+    }
+    $("answer").textContent = data?.answer || "No answer returned.";
+  } catch (e) {
+    $("answer").textContent = e?.name === "AbortError"
+      ? "AI took too long. Try again or reread: " + (s.caption || topic?.title || "")
+      : "Could not reach tutor right now.";
+  } finally {
+    clearTimeout(timer);
+  }
 }
 $("ask").onclick = () => askDoubt($("question").value);
 document.querySelectorAll(".chip").forEach(c => {
@@ -227,14 +252,26 @@ $("still").onclick = async () => {
 
 $("done").onclick = async () => {
   if (!topic?.id) return alert("Select a task first.");
-  const url = warmup ? "/check-warmup" : "/check-proof";
-  const r = await api(url, { topic_id: topic.id, proof: $("proof").value });
-  $("feedback").textContent = r?.feedback || "";
-  if (r?.bonus) showScore(Math.min(100, Number($("score").textContent) + Number(r.bonus)));
-  if (warmup && r?.passed) {
-    openTask(topic);
-    $("video").hidden = false;
-    $("feedback").textContent = r?.feedback || "";
+  const btn = $("done");
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Checking...";
+  $("feedback").textContent = "Submitting your answer...";
+  try {
+    const url = warmup ? "/check-warmup" : "/check-proof";
+    const r = await api(url, { topic_id: topic.id, proof: $("proof").value });
+    $("feedback").textContent = r?.feedback || "Checked.";
+    if (r?.bonus) showScore(Math.min(100, Number($("score").textContent) + Number(r.bonus)));
+    if (warmup && r?.passed) {
+      openTask(topic);
+      $("video").hidden = false;
+      $("feedback").textContent = r?.feedback || "Warm-up passed.";
+    }
+  } catch (e) {
+    $("feedback").textContent = e?.message || "Could not check answer.";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
   }
 };
 

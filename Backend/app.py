@@ -33,7 +33,6 @@ def load_jobs():
     if isinstance(data, dict):
         if isinstance(data.get("jobs"), list):
             return data["jobs"]
-        # Support {"Role Name": ["skill1", ...]} maps
         return [{"role": k, "skills": v} for k, v in data.items()]
     return data if isinstance(data, list) else []
 
@@ -91,11 +90,15 @@ def find_job_by_role(role_value, raw_jobs=None):
 def ask_ai(prompt, as_json=False):
     from google import genai
 
-    client = genai.Client(http_options={"timeout": 25000})
+    client = genai.Client(http_options={"timeout": 10000})
     config = {"response_mime_type": "application/json"} if as_json else None
-    models = [MODEL, "gemini-3.1-flash-lite", "gemini-3.8-flash"]
+    models = [MODEL, "gemini-3.1-flash-lite"]
     error = None
+    seen = set()
     for model in models:
+        if not model or model in seen:
+            continue
+        seen.add(model)
         try:
             r = client.models.generate_content(model=model, contents=prompt, config=config)
             return json.loads(r.text) if as_json else r.text.strip()
@@ -145,7 +148,6 @@ def get_jobs():
     if normalized:
         return jsonify({"jobs": normalized})
 
-    # Fallback to MongoDB jobs collection if jobs.json is absent/empty
     rows = list(get_db().jobs.find({}, {"_id": 0}))
     return jsonify({"jobs": normalize_jobs(rows)})
 
@@ -179,7 +181,7 @@ def upload_syllabus():
 
 @app.post("/analyze-gap")
 def analyze_gap():
-    body = request.get_json() or {}
+    body = request.get_json(silent=True) or {}
     role = body.get("role", "")
     syllabus = body.get("syllabus") or ", ".join(auth.get_user_syllabus_topics())
 
@@ -222,7 +224,6 @@ def analyze_gap():
         })
     except Exception as e:
         print("AI failed:", e)
-        # Deterministic local fallback using jobs.json skills
         syllabus_items = [s.strip() for s in syllabus.split(",") if s.strip()]
         syllabus_lower = {s.lower() for s in syllabus_items}
         if target_skills:
@@ -310,3 +311,66 @@ def ask_doubt():
         print("Failed to save doubt note:", e)
 
     return jsonify({"answer": answer})
+
+
+@app.post("/check-proof")
+def check_proof():
+    b = request.get_json(silent=True) or {}
+    t = find_topic(b["topic_id"])
+    proof = str(b.get("proof") or "")
+    if not proof.strip():
+        return jsonify({"passed": False, "feedback": "Type your answer first.", "bonus": 0})
+    try:
+        r = ask_ai(f"Task: {t['task']}\nStudent answer: {proof}\nGrade fairly. "
+                   'Return JSON {"passed": true or false, "feedback": "one sentence"}',
+                   as_json=True)
+    except Exception as e:
+        print("AI failed:", e)
+        return jsonify({"passed": False, "feedback": "Checker is offline.", "bonus": 0})
+    user = auth.current_user()
+    prog = user_progress_doc(user)
+    passed_set = set(prog.get("passed", []))
+    bonus = 0
+    if r.get("passed") and t["id"] not in passed_set:
+        bonus = 5
+        get_db().user_progress.update_one(
+            {"username": user},
+            {
+                "$addToSet": {"passed": t["id"]},
+                "$push": {"proofs": {"title": t["title"], "proof": proof}},
+            }
+        )
+    return jsonify({**r, "bonus": bonus})
+
+
+@app.post("/step-down")
+def step_down():
+    t = find_topic(request.get_json()["topic_id"])
+    user = auth.current_user()
+    user_progress_doc(user)
+    get_db().user_progress.update_one(
+        {"username": user},
+        {"$push": {"notes": {"topic": t["title"], "question": "Still stuck",
+                              "answer": "Revise: " + t["warmup"]}}}
+    )
+    return jsonify({"level": 1, "task": t["warmup"]})
+
+
+@app.post("/check-warmup")
+def check_warmup():
+    b = request.get_json(silent=True) or {}
+    t = find_topic(b["topic_id"])
+    proof = str(b.get("proof") or "")
+    ok = proof.strip().lower() == str(t.get("warmup_answer", "")).strip().lower()
+    text = "Correct! Now try the full task." if ok else "Not yet. Try again."
+    return jsonify({"passed": ok, "feedback": text, "bonus": 0})
+
+
+@app.get("/portfolio")
+def portfolio():
+    prog = user_progress_doc(auth.current_user())
+    return jsonify({"proofs": prog.get("proofs", []), "notes": prog.get("notes", [])})
+
+
+if __name__ == "__main__":
+    app.run(port=5000, debug=True)
