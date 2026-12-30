@@ -18,7 +18,7 @@ def load(name):
 def ask_ai(prompt, as_json=False):
     from google import genai
 
-    client = genai.Client(http_options={"timeout": 20000})  # milliseconds
+    client = genai.Client(http_options={"timeout": 60000})  # milliseconds
     config = {"response_mime_type": "application/json"} if as_json else None
     r = client.models.generate_content(model=MODEL, contents=prompt, config=config)
     return json.loads(r.text) if as_json else r.text.strip()
