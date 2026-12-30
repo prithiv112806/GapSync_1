@@ -1,6 +1,4 @@
 [
- {"role": "Python Developer",
-  "skills": ["Python", "SQL", "Git", "REST API", "Data structures"]},
- {"role": "Web Developer",
-  "skills": ["HTML", "CSS", "JavaScript", "Git", "REST API"]}
+  {"role": "Python Developer", "skills": ["python", "sql", "git", "flask"]},
+  {"role": "Web Developer", "skills": ["html", "css", "javascript", "git"]}
 ]
