@@ -1,13 +1,13 @@
 import json
 import os
 from datetime import date
-from flask import Flask, request, jsonify
-from google import genai
+
+from flask import Flask, jsonify, request
 
 app = Flask(__name__, static_folder="../frontend", static_url_path="")
 MODEL = os.getenv("MODEL", "gemini-flash-latest")
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-notes, proofs, passed = [], [], set()
+notes, proofs, passed = [], [], set()  # in memory: resets on restart
 
 
 def load(name):
@@ -16,7 +16,9 @@ def load(name):
 
 
 def ask_ai(prompt, as_json=False):
-    client = genai.Client()
+    from google import genai
+
+    client = genai.Client(http_options={"timeout": 20000})  # milliseconds
     config = {"response_mime_type": "application/json"} if as_json else None
     r = client.models.generate_content(model=MODEL, contents=prompt, config=config)
     return json.loads(r.text) if as_json else r.text.strip()
@@ -36,7 +38,7 @@ def roles():
     return jsonify(sorted({j["role"] for j in load("jobs.json")}))
 
 
-# Day 1: Gap Finder
+# Gap finder
 @app.post("/analyze-gap")
 def analyze_gap():
     body = request.get_json()
@@ -52,13 +54,14 @@ def analyze_gap():
         have = len(result["covered_skills"])
         need = have + len(result["missing_skills"])
         result["readiness_score"] = round(100 * have / need) if need else 0
+        result.setdefault("outdated_skills", [])
         return jsonify(result)
     except Exception as e:
         print("AI failed:", e)
-        return jsonify({**load("fallback.json"), "backup": True})
+        return jsonify({**load("fallback.json")[body["role"]], "backup": True})
 
 
-# Day 1: Exam-aware plan
+# Exam-aware plan
 def exam_mode(exam_date):
     if not exam_date:
         return "Normal Mode"
@@ -82,7 +85,7 @@ def daily_plan():
     return jsonify({"mode": mode, "tasks": tasks})
 
 
-# Day 2: Video, doubts, proof, step-down
+# Video, doubts, proof, step-down
 @app.post("/mark-stuck")
 def mark_stuck():
     t = find_topic(request.get_json()["topic_id"])
@@ -107,6 +110,8 @@ def ask_doubt():
 def check_proof():
     b = request.get_json()
     t = find_topic(b["topic_id"])
+    if not b["proof"].strip():
+        return jsonify({"passed": False, "feedback": "Type your answer first.", "bonus": 0})
     try:
         r = ask_ai(f"Task: {t['task']}\nStudent answer: {b['proof']}\nGrade fairly. "
                    'Return JSON {"passed": true or false, "feedback": "one sentence"}',
@@ -139,11 +144,11 @@ def check_warmup():
     return jsonify({"passed": ok, "feedback": text, "bonus": 0})
 
 
-# Day 3: Portfolio
+# Portfolio
 @app.get("/portfolio")
 def portfolio():
     return jsonify({"proofs": proofs, "notes": notes})
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(port=5000, debug=True)
