@@ -187,4 +187,4 @@ $("tabPort").onclick = async () => {
   $("learn").hidden = true;
   $("portfolio").hidden = false;
   $("tabPort").classList.add("active");
-  $("tabLearn").classList.remove("active");
+  $("tabLearn").classList.remove("active");}
