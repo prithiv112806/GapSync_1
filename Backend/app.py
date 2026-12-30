@@ -277,14 +277,36 @@ def mark_stuck():
 
 @app.post("/ask-doubt")
 def ask_doubt():
-    b = request.get_json()
+    user = auth.current_user()
+    if not user:
+        return jsonify({"error": "Please log in first."}), 401
+
+    b = request.get_json(silent=True) or {}
+    topic = str(b.get("topic") or "General").strip()
+    timestamp = str(b.get("timestamp") or "").strip()
+    caption = str(b.get("caption") or "").strip()
+    question = str(b.get("question") or "").strip()
+
+    if not question:
+        return jsonify({"error": "Question is required."}), 400
+
     try:
-        answer = ask_ai(f"Topic: {b['topic']}. At {b['timestamp']} the slide said: "
-                        f"{b['caption']}. Student asks: {b['question']}. "
-                        "Answer in 2 short plain-English sentences.")
+        answer = ask_ai(
+            f"Topic: {topic}. At {timestamp} the slide said: "
+            f"{caption}. Student asks: {question}. "
+            "Answer in 2 short plain-English sentences."
+        )
     except Exception as e:
         print("AI failed:", e)
-        answer = "I cannot reach the AI now. Read this again: " + b["caption"]
-    user = auth.current_user()
-    user_progress_doc(user)
-    get_db().user_progress.update_one
+        answer = "I cannot reach the AI now. Read this again: " + (caption or topic)
+
+    try:
+        user_progress_doc(user)
+        get_db().user_progress.update_one(
+            {"username": user},
+            {"$push": {"notes": {"topic": topic, "question": question, "answer": answer}}}
+        )
+    except Exception as e:
+        print("Failed to save doubt note:", e)
+
+    return jsonify({"answer": answer})
