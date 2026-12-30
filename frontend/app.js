@@ -66,6 +66,7 @@ $("go").onclick = async () => {
     list("missing", g.missing_skills);
     list("outdated", g.outdated_skills);
     showScore(g.readiness_score);
+    $("backup").hidden = !g.backup;
     await refreshPlan();
     $("dash").hidden = false;
     $("taskCard").hidden = false;
@@ -144,6 +145,7 @@ $("done").onclick = async () => {
   if (warmup && r.passed) {
     openTask(topic);
     $("video").hidden = false;
+    $("feedback").textContent = r.feedback;
   }
 };
 
@@ -159,5 +161,7 @@ $("tabLearn").onclick = () => {
   $("learn").hidden = false;
   $("portfolio").hidden = true;
 };
+
+window.addEventListener("unhandledrejection", e => alert(e.reason.message));
 
 api("/roles").then(rs => rs.forEach(r => $("role").add(new Option(r))));
