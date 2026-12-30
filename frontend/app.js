@@ -60,6 +60,33 @@ function openTask(t) {
   $("video").hidden = true;
 }
 
+async function loadRoles() {
+  const select = $("role");
+  if (!select) return;
+  try {
+    const data = await api("/jobs");
+    const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+    if (!jobs.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No jobs found in jobs.json";
+      select.replaceChildren(opt);
+      return;
+    }
+    select.replaceChildren(...jobs.map(job => {
+      const opt = document.createElement("option");
+      opt.value = job.id ?? job.title;
+      opt.textContent = job.title || "Untitled role";
+      return opt;
+    }));
+  } catch (e) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Could not load roles";
+    select.replaceChildren(opt);
+  }
+}
+
 // Day 1: plan and gap
 async function refreshPlan() {
   const plan = await api("/get-daily-plan?exam_date=" + encodeURIComponent($("exam").value));
@@ -99,10 +126,12 @@ async function uploadSyllabus() {
 }
 
 $("go").onclick = async () => {
+  const role = $("role").value;
+  if (!role) return alert("Please select a target role first.");
   $("go").textContent = "Thinking...";
   try {
     const syllabus = await uploadSyllabus();
-    const g = await api("/analyze-gap", { role: $("role").value, syllabus });
+    const g = await api("/analyze-gap", { role, syllabus });
     list("covered", g?.covered_skills);
     list("missing", g?.missing_skills);
     list("outdated", g?.outdated_skills);
@@ -221,3 +250,5 @@ $("tabPort").onclick = async () => {
   $("tabPort").classList.add("active");
   $("tabLearn").classList.remove("active");
 };
+
+loadRoles();

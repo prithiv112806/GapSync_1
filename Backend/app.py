@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import date
+from pathlib import Path
 from flask import Flask, jsonify, redirect, request
 import auth
 from db import get_db
@@ -9,6 +10,82 @@ app = Flask(__name__, static_folder="../frontend", static_url_path="")
 auth.setup(app)
 MODEL = os.getenv("MODEL", "gemini-flash-latest")
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024  # 100 KB
+
+BASE_DIR = Path(__file__).resolve().parent
+JOBS_CANDIDATES = [
+    BASE_DIR / "jobs.json",
+    BASE_DIR.parent / "jobs.json",
+    BASE_DIR / "data" / "jobs.json",
+]
+
+
+def load_jobs():
+    jobs_path = next((p for p in JOBS_CANDIDATES if p.exists()), None)
+    if not jobs_path:
+        return []
+    try:
+        with jobs_path.open("r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        print("Failed to load jobs.json:", e)
+        return []
+
+    if isinstance(data, dict):
+        if isinstance(data.get("jobs"), list):
+            return data["jobs"]
+        # Support {"Role Name": ["skill1", ...]} maps
+        return [{"role": k, "skills": v} for k, v in data.items()]
+    return data if isinstance(data, list) else []
+
+
+def extract_job_skills(job):
+    if not isinstance(job, dict):
+        return []
+    for key in ("skills", "required_skills", "syllabus", "topics"):
+        val = job.get(key)
+        if isinstance(val, list):
+            return [str(s).strip() for s in val if str(s).strip()]
+    return []
+
+
+def normalize_jobs(raw_jobs):
+    normalized = []
+    for i, job in enumerate(raw_jobs):
+        if not isinstance(job, dict):
+            continue
+        title = (
+            job.get("title")
+            or job.get("role")
+            or job.get("name")
+            or f"Role {i + 1}"
+        )
+        job_id = job.get("id") or job.get("slug") or title
+        normalized.append({
+            "id": str(job_id),
+            "title": str(title),
+            "skills": extract_job_skills(job),
+        })
+    return normalized
+
+
+def find_job_by_role(role_value, raw_jobs=None):
+    target = (role_value or "").strip().lower()
+    if not target:
+        return None
+    jobs = raw_jobs if raw_jobs is not None else load_jobs()
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        candidates = [
+            job.get("id"),
+            job.get("slug"),
+            job.get("title"),
+            job.get("role"),
+            job.get("name"),
+        ]
+        if any(c is not None and str(c).strip().lower() == target for c in candidates):
+            return job
+    return None
 
 
 def ask_ai(prompt, as_json=False):
@@ -61,10 +138,25 @@ def app_page():
     return app.send_static_file("app.html")
 
 
+@app.get("/jobs")
+def get_jobs():
+    raw_jobs = load_jobs()
+    normalized = normalize_jobs(raw_jobs)
+    if normalized:
+        return jsonify({"jobs": normalized})
+
+    # Fallback to MongoDB jobs collection if jobs.json is absent/empty
+    rows = list(get_db().jobs.find({}, {"_id": 0}))
+    return jsonify({"jobs": normalize_jobs(rows)})
+
+
 @app.get("/roles")
 def roles():
+    normalized = normalize_jobs(load_jobs())
+    if normalized:
+        return jsonify(sorted({j["title"] for j in normalized}))
     rows = list(get_db().jobs.find({}, {"_id": 0, "role": 1}))
-    return jsonify(sorted({r["role"] for r in rows}))
+    return jsonify(sorted({r["role"] for r in rows if r.get("role")}))
 
 
 @app.post("/upload-syllabus")
@@ -90,23 +182,65 @@ def analyze_gap():
     body = request.get_json() or {}
     role = body.get("role", "")
     syllabus = body.get("syllabus") or ", ".join(auth.get_user_syllabus_topics())
-    jobs = list(get_db().jobs.find({"role": role}, {"_id": 0}))
-    prompt = (f"Syllabus: {syllabus}\nJob ads: {json.dumps(jobs)}\n"
-              "Return JSON with three lists of short strings: "
-              "covered_skills (job skills the syllabus teaches), "
-              "missing_skills (job skills it does not teach), "
-              "outdated_skills (syllabus items these ads do not value).")
+
+    raw_jobs = load_jobs()
+    matched_job = find_job_by_role(role, raw_jobs)
+    target_skills = extract_job_skills(matched_job)
+    role_label = (
+        matched_job.get("title") or matched_job.get("role") or matched_job.get("name") or role
+        if isinstance(matched_job, dict) else role
+    )
+
+    db_jobs = list(get_db().jobs.find({"role": role_label}, {"_id": 0}))
+    job_context = {
+        "role": role_label,
+        "required_skills": target_skills,
+        "job_ads": db_jobs,
+    }
+
+    prompt = (
+        f"Target role: {role_label}\n"
+        f"Syllabus: {syllabus}\n"
+        f"Job requirements: {json.dumps(job_context)}\n"
+        "Return JSON with three lists of short strings: "
+        "covered_skills (required_skills the syllabus teaches), "
+        "missing_skills (required_skills it does not teach), "
+        "outdated_skills (syllabus items not needed for this role)."
+    )
     try:
         result = ask_ai(prompt, as_json=True)
-        have = len(result["covered_skills"])
-        need = have + len(result["missing_skills"])
-        result["readiness_score"] = round(100 * have / need) if need else 0
-        result.setdefault("outdated_skills", [])
-        return jsonify(result)
+        covered = result.get("covered_skills") if isinstance(result.get("covered_skills"), list) else []
+        missing = result.get("missing_skills") if isinstance(result.get("missing_skills"), list) else []
+        outdated = result.get("outdated_skills") if isinstance(result.get("outdated_skills"), list) else []
+        have = len(covered)
+        need = have + len(missing)
+        return jsonify({
+            "covered_skills": covered,
+            "missing_skills": missing,
+            "outdated_skills": outdated,
+            "readiness_score": round(100 * have / need) if need else 0,
+        })
     except Exception as e:
         print("AI failed:", e)
+        # Deterministic local fallback using jobs.json skills
+        syllabus_items = [s.strip() for s in syllabus.split(",") if s.strip()]
+        syllabus_lower = {s.lower() for s in syllabus_items}
+        if target_skills:
+            covered = [s for s in target_skills if s.lower() in syllabus_lower]
+            missing = [s for s in target_skills if s.lower() not in syllabus_lower]
+            target_lower = {s.lower() for s in target_skills}
+            outdated = [s for s in syllabus_items if s.lower() not in target_lower]
+            need = len(target_skills)
+            return jsonify({
+                "covered_skills": covered,
+                "missing_skills": missing,
+                "outdated_skills": outdated,
+                "readiness_score": round(100 * len(covered) / need) if need else 0,
+                "backup": True,
+            })
+
         fb = get_db().fallback.find_one({"_id": "default"}, {"_id": 0}) or {}
-        sample = fb.get("roles", {}).get(role, {
+        sample = fb.get("roles", {}).get(role_label, {
             "covered_skills": [], "missing_skills": [], "outdated_skills": [], "readiness_score": 0
         })
         return jsonify({**sample, "backup": True})
@@ -153,69 +287,4 @@ def ask_doubt():
         answer = "I cannot reach the AI now. Read this again: " + b["caption"]
     user = auth.current_user()
     user_progress_doc(user)
-    get_db().user_progress.update_one(
-        {"username": user},
-        {"$push": {"notes": {"topic": b["topic"], "question": b["question"], "answer": answer}}}
-    )
-    return jsonify({"answer": answer})
-
-
-@app.post("/check-proof")
-def check_proof():
-    b = request.get_json()
-    t = find_topic(b["topic_id"])
-    if not b["proof"].strip():
-        return jsonify({"passed": False, "feedback": "Type your answer first.", "bonus": 0})
-    try:
-        r = ask_ai(f"Task: {t['task']}\nStudent answer: {b['proof']}\nGrade fairly. "
-                   'Return JSON {"passed": true or false, "feedback": "one sentence"}',
-                   as_json=True)
-    except Exception as e:
-        print("AI failed:", e)
-        return jsonify({"passed": False, "feedback": "Checker is offline.", "bonus": 0})
-    user = auth.current_user()
-    prog = user_progress_doc(user)
-    passed_set = set(prog.get("passed", []))
-    bonus = 0
-    if r["passed"] and t["id"] not in passed_set:
-        bonus = 5
-        get_db().user_progress.update_one(
-            {"username": user},
-            {
-                "$addToSet": {"passed": t["id"]},
-                "$push": {"proofs": {"title": t["title"], "proof": b["proof"]}},
-            }
-        )
-    return jsonify({**r, "bonus": bonus})
-
-
-@app.post("/step-down")
-def step_down():
-    t = find_topic(request.get_json()["topic_id"])
-    user = auth.current_user()
-    user_progress_doc(user)
-    get_db().user_progress.update_one(
-        {"username": user},
-        {"$push": {"notes": {"topic": t["title"], "question": "Still stuck",
-                              "answer": "Revise: " + t["warmup"]}}}
-    )
-    return jsonify({"level": 1, "task": t["warmup"]})
-
-
-@app.post("/check-warmup")
-def check_warmup():
-    b = request.get_json()
-    t = find_topic(b["topic_id"])
-    ok = b["proof"].strip().lower() == t["warmup_answer"]
-    text = "Correct! Now try the full task." if ok else "Not yet. Try again."
-    return jsonify({"passed": ok, "feedback": text, "bonus": 0})
-
-
-@app.get("/portfolio")
-def portfolio():
-    prog = user_progress_doc(auth.current_user())
-    return jsonify({"proofs": prog.get("proofs", []), "notes": prog.get("notes", [])})
-
-
-if __name__ == "__main__":
-    app.run(port=5000, debug=True)
+    get_db().user_progress.update_one
