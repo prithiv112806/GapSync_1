@@ -1,9 +1,4 @@
 {
   "Python Developer": {"covered_skills": ["Python"], "missing_skills": ["SQL", "Git", "Flask"], "outdated_skills": [], "readiness_score": 25},
-<<<<<<< HEAD
   "Web Developer": {"covered_skills": [], "missing_skills": ["HTML", "CSS", "JavaScript", "Git"], "outdated_skills": [], "readiness_score": 0}
 }
-=======
-  "Web Developer": {"covered_skills": [], "missing_skills": ["HTML", "CSS", "Git"], "outdated_skills": [], "readiness_score": 0}
-}
->>>>>>> 5e9751e668083ff8fe2057b0894ff060f6c61a7d
