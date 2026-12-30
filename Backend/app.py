@@ -18,10 +18,18 @@ def load(name):
 def ask_ai(prompt, as_json=False):
     from google import genai
 
-    client = genai.Client(http_options={"timeout": 60000})  # milliseconds
+    client = genai.Client(http_options={"timeout": 25000})
     config = {"response_mime_type": "application/json"} if as_json else None
-    r = client.models.generate_content(model=MODEL, contents=prompt, config=config)
-    return json.loads(r.text) if as_json else r.text.strip()
+    models = [MODEL, "gemini-3.1-flash-lite", "gemini-3.8-flash"]
+    error = None
+    for model in models:
+        try:
+            r = client.models.generate_content(model=model, contents=prompt, config=config)
+            return json.loads(r.text) if as_json else r.text.strip()
+        except Exception as e:
+            print(model, "failed:", e)
+            error = e
+    raise error
 
 
 def find_topic(topic_id):
