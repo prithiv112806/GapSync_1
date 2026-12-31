@@ -9,26 +9,33 @@ Freshers often don't know which job skills their college syllabus misses. Most c
 GapSync compares a syllabus with entry-level job skills, then helps the student close the gap with small daily practice tasks.
 
 ## Features
-- **Gap Finder:** Covered, Missing and Outdated skills with a readiness score
+- **Gap Finder:** Covered, Missing and Outdated skills with a readiness score, driven by `jobs.json` via `/jobs` (with `/roles` compatibility and MongoDB fallback)
+- **Syllabus upload:** `.json` syllabus upload with validation and per-user persistence
 - **Exam-aware plan:** Normal, Light and Exam Shield modes
 - **Slide lessons:** voice narration, unlocked when you click "I'm stuck"
-- **Doubt clearing:** short AI answers on the slide you paused at
+- **Doubt clearing:** short AI answers on the slide you paused at, with timeout protection and safe error fallbacks
 - **Step-down:** an easier warm-up if you are still stuck
-- **Portfolio:** passed tasks and saved doubt notes
+- **Portfolio:** passed tasks and saved doubt notes persisted per user in MongoDB Atlas
+- **Safer UI & API handling:** null/empty-state guards, loading feedback on **Done**, and guarded `/ask-doubt` responses
 
 ## Tech stack
-Python, Flask, Gemini API, HTML, CSS, JavaScript, Web Speech API, Render
+Python, Flask, MongoDB Atlas, Gemini API, HTML, CSS, JavaScript, Web Speech API, Render
 
 ## Project structure
 ```
 Backend/
-  app.py              Flask server and API
-  requirements.txt
-  data/               syllabus, jobs, topics and backup result
+app.py              Flask server and API
+auth.py             Authentication and user syllabus helpers
+db.py               MongoDB Atlas connection helper
+jobs.json           Role definitions and required skills
+requirements.txt
+data/               syllabus, jobs, topics and backup result
 frontend/
-  index.html
-  style.css
-  app.js
+index.html
+login.html
+app.html
+style.css
+app.js
 ```
 
 ## Run locally
@@ -41,7 +48,7 @@ Open http://localhost:5000. AI features need the `GEMINI_API_KEY` environment va
 ## Deploy on Render
 - Build command: `pip install -r Backend/requirements.txt`
 - Start command: `gunicorn --chdir Backend app:app --timeout 90`
-- Environment variables: `GEMINI_API_KEY`, `MODEL`
+- Environment variables: `GEMINI_API_KEY`, `MODEL`, MongoDB Atlas connection settings
 
 ## Limitations
 - Job and syllabus data are samples, not live job listings.
