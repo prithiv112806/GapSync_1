@@ -119,7 +119,14 @@ def user_progress_doc(username):
     db = get_db()
     doc = db.user_progress.find_one({"username": username})
     if not doc:
-        doc = {"username": username, "proofs": [], "notes": [], "passed": []}
+        doc = {
+            "username": username,
+            "proofs": [],
+            "notes": [],
+            "passed": [],
+            "readiness_score": 0,
+            "target_role": "",
+        }
         db.user_progress.insert_one(doc)
     return doc
 
@@ -139,6 +146,15 @@ def app_page():
     if not auth.current_user():
         return redirect("/login.html")
     return app.send_static_file("app.html")
+
+
+@app.post("/logout")
+def logout():
+    if hasattr(auth, "logout_user"):
+        auth.logout_user()
+    elif hasattr(auth, "clear_session"):
+        auth.clear_session()
+    return jsonify({"ok": True})
 
 
 @app.get("/jobs")
@@ -209,6 +225,16 @@ def analyze_gap():
         "missing_skills (required_skills it does not teach), "
         "outdated_skills (syllabus items not needed for this role)."
     )
+
+    def save_score(score):
+        user = auth.current_user()
+        if user:
+            user_progress_doc(user)
+            get_db().user_progress.update_one(
+                {"username": user},
+                {"$set": {"readiness_score": score, "target_role": role_label}},
+            )
+
     try:
         result = ask_ai(prompt, as_json=True)
         covered = result.get("covered_skills") if isinstance(result.get("covered_skills"), list) else []
@@ -216,11 +242,13 @@ def analyze_gap():
         outdated = result.get("outdated_skills") if isinstance(result.get("outdated_skills"), list) else []
         have = len(covered)
         need = have + len(missing)
+        score = round(100 * have / need) if need else 0
+        save_score(score)
         return jsonify({
             "covered_skills": covered,
             "missing_skills": missing,
             "outdated_skills": outdated,
-            "readiness_score": round(100 * have / need) if need else 0,
+            "readiness_score": score,
         })
     except Exception as e:
         print("AI failed:", e)
@@ -232,11 +260,13 @@ def analyze_gap():
             target_lower = {s.lower() for s in target_skills}
             outdated = [s for s in syllabus_items if s.lower() not in target_lower]
             need = len(target_skills)
+            score = round(100 * len(covered) / need) if need else 0
+            save_score(score)
             return jsonify({
                 "covered_skills": covered,
                 "missing_skills": missing,
                 "outdated_skills": outdated,
-                "readiness_score": round(100 * len(covered) / need) if need else 0,
+                "readiness_score": score,
                 "backup": True,
             })
 
@@ -244,6 +274,7 @@ def analyze_gap():
         sample = fb.get("roles", {}).get(role_label, {
             "covered_skills": [], "missing_skills": [], "outdated_skills": [], "readiness_score": 0
         })
+        save_score(sample.get("readiness_score", 0))
         return jsonify({**sample, "backup": True})
 
 
@@ -333,11 +364,13 @@ def check_proof():
     bonus = 0
     if r.get("passed") and t["id"] not in passed_set:
         bonus = 5
+        new_score = min(100, int(prog.get("readiness_score", 0)) + bonus)
         get_db().user_progress.update_one(
             {"username": user},
             {
                 "$addToSet": {"passed": t["id"]},
                 "$push": {"proofs": {"title": t["title"], "proof": proof}},
+                "$set": {"readiness_score": new_score},
             }
         )
     return jsonify({**r, "bonus": bonus})
@@ -369,7 +402,13 @@ def check_warmup():
 @app.get("/portfolio")
 def portfolio():
     prog = user_progress_doc(auth.current_user())
-    return jsonify({"proofs": prog.get("proofs", []), "notes": prog.get("notes", [])})
+    return jsonify({
+        "proofs": prog.get("proofs", []),
+        "notes": prog.get("notes", []),
+        "passed": prog.get("passed", []),
+        "readiness_score": prog.get("readiness_score", 0),
+        "target_role": prog.get("target_role", ""),
+    })
 
 
 if __name__ == "__main__":

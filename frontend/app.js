@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 let topic = null, script = [], index = 0, playing = false, warmup = false;
+let latestReadinessScore = 0, latestRole = "";
 
 async function api(url, body) {
   const options = body ? {
@@ -28,7 +29,8 @@ function list(id, items) {
 }
 
 function showScore(n) {
-  const val = Number(n) || 0;
+  const val = Math.max(0, Math.min(100, Number(n) || 0));
+  latestReadinessScore = val;
   $("score").textContent = val;
   $("meter").value = val;
 }
@@ -87,6 +89,45 @@ async function loadRoles() {
   }
 }
 
+function setActiveTab(tabName) {
+  const isPortfolio = tabName === "portfolio";
+  $("learn").hidden = isPortfolio;
+  $("portfolio").hidden = !isPortfolio;
+  $("tabLearn").classList.toggle("active", !isPortfolio);
+  $("tabPort").classList.toggle("active", isPortfolio);
+}
+
+function renderPortfolioSummary(portfolioData, proofs, notes) {
+  const portfolioEl = $("portfolio");
+  if (!portfolioEl) return;
+
+  let summary = document.getElementById("portfolioSummary");
+  if (!summary) {
+    summary = document.createElement("section");
+    summary.id = "portfolioSummary";
+    summary.className = "card";
+    portfolioEl.prepend(summary);
+  }
+
+  const score = Number(portfolioData?.readiness_score ?? latestReadinessScore ?? 0);
+  const role = portfolioData?.target_role || latestRole || "Not selected yet";
+  const passedCount = Array.isArray(portfolioData?.passed) ? portfolioData.passed.length : proofs.length;
+
+  summary.replaceChildren();
+
+  const heading = document.createElement("h2");
+  heading.textContent = "Readiness & Snapshot";
+
+  const scoreLine = document.createElement("p");
+  scoreLine.innerHTML = `<strong>Readiness Score:</strong> ${score}/100`;
+
+  const metaLine = document.createElement("p");
+  metaLine.className = "muted";
+  metaLine.textContent = `Target role: ${role} · Tasks passed: ${passedCount} · Proofs: ${proofs.length} · Doubt notes: ${notes.length}`;
+
+  summary.append(heading, scoreLine, metaLine);
+}
+
 // Day 1: plan and gap
 async function refreshPlan() {
   const plan = await api("/get-daily-plan?exam_date=" + encodeURIComponent($("exam").value));
@@ -107,7 +148,7 @@ async function refreshPlan() {
 
 async function uploadSyllabus() {
   const file = $("syllabusFile").files[0];
-  if (!file) return ""; // no file: server uses the user's saved MongoDB syllabus or default
+  if (!file) return "";
   const form = new FormData();
   form.append("file", file);
   const r = await fetch("/upload-syllabus", {
@@ -128,6 +169,7 @@ async function uploadSyllabus() {
 $("go").onclick = async () => {
   const role = $("role").value;
   if (!role) return alert("Please select a target role first.");
+  latestRole = $("role").selectedOptions?.[0]?.textContent || role;
   $("go").textContent = "Thinking...";
   try {
     const syllabus = await uploadSyllabus();
@@ -275,17 +317,31 @@ $("done").onclick = async () => {
   }
 };
 
-// Day 3: portfolio
+// Day 3: portfolio & navigation
+$("tabLearn").onclick = () => {
+  stopVoice();
+  setActiveTab("learn");
+};
+
 $("tabPort").onclick = async () => {
+  stopVoice();
   const p = await api("/portfolio");
   const proofs = Array.isArray(p?.proofs) ? p.proofs : [];
   const notes = Array.isArray(p?.notes) ? p.notes : [];
   list("proofs", proofs.map(x => (x?.title || "Proof") + ": " + (x?.proof || "")));
   list("notes", notes.map(x => (x?.topic || "Note") + " | " + (x?.question || "") + " | " + (x?.answer || "")));
-  $("learn").hidden = true;
-  $("portfolio").hidden = false;
-  $("tabPort").classList.add("active");
-  $("tabLearn").classList.remove("active");
+  renderPortfolioSummary(p, proofs, notes);
+  setActiveTab("portfolio");
+};
+
+$("logoutBtn").onclick = async () => {
+  stopVoice();
+  try {
+    await fetch("/logout", { method: "POST", credentials: "include" });
+  } catch (_) {
+    // Ignore network error and still redirect to login
+  }
+  window.location.replace("/login.html");
 };
 
 loadRoles();

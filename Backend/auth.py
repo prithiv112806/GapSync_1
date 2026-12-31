@@ -8,7 +8,7 @@ from db import get_db
 
 PUBLIC = {
     "static", "home", "login_page", "app_page",
-    "roles", "auth.register", "auth.login", "auth.me"
+    "roles", "get_jobs", "auth.register", "auth.login", "auth.me", "auth.logout"
 }
 bp = Blueprint("auth", __name__)
 
