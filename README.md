@@ -1,6 +1,8 @@
 # GapSync: Syllabus-to-Job Pathfinder
 
 **Live demo:** [https://gapsync-1.onrender.com/]
+username:test_1
+password:123456
 
 ## Problem
 Freshers often don't know which job skills their college syllabus misses. Most course lists also ignore exam pressure and where a student gets stuck.
