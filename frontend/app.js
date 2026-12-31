@@ -35,6 +35,17 @@ function showScore(n) {
   $("meter").value = val;
 }
 
+function applyGapResult(g) {
+  if (!g || typeof g !== "object") return;
+  list("covered", g.covered_skills);
+  list("missing", g.missing_skills);
+  list("outdated", g.outdated_skills);
+  showScore(g.readiness_score);
+  $("backup").hidden = !g.backup;
+  $("dash").hidden = false;
+  $("taskCard").hidden = false;
+}
+
 function stopVoice() {
   playing = false;
   speechSynthesis.cancel();
@@ -124,6 +135,12 @@ async function loadSavedSyllabusState() {
       showScore(data.readiness_score);
     }
     renderSyllabusStatus(savedSyllabusTopics, Boolean(data?.has_custom));
+
+    // Auto-restore cached gap result across logins until role or syllabus changes
+    if (data?.gap_result && typeof data.gap_result === "object") {
+      applyGapResult(data.gap_result);
+      await refreshPlan();
+    }
   } catch (_) {
     // Ignore if unauthenticated; api() handles redirect
   }
@@ -188,7 +205,7 @@ async function refreshPlan() {
 
 async function uploadSyllabusIfSelected() {
   const file = $("syllabusFile").files[0];
-  if (!file) return null; // புது file இல்லை என்றால் server-ல் சேமித்த syllabus-ஐயே பயன்படுத்தும்
+  if (!file) return null;
   const form = new FormData();
   form.append("file", file);
   const r = await fetch("/upload-syllabus", {
@@ -220,14 +237,8 @@ $("go").onclick = async () => {
       ? { role, syllabus: uploadedTopics }
       : { role };
     const g = await api("/analyze-gap", payload);
-    list("covered", g?.covered_skills);
-    list("missing", g?.missing_skills);
-    list("outdated", g?.outdated_skills);
-    showScore(g?.readiness_score);
-    $("backup").hidden = !g?.backup;
+    applyGapResult(g);
     await refreshPlan();
-    $("dash").hidden = false;
-    $("taskCard").hidden = false;
   } catch (e) {
     alert(e?.message || "Something went wrong.");
   }

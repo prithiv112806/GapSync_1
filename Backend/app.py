@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from datetime import date
@@ -87,6 +88,13 @@ def find_job_by_role(role_value, raw_jobs=None):
     return None
 
 
+def make_gap_key(role_label, syllabus_topics):
+    norm_role = (role_label or "").strip().lower()
+    norm_topics = sorted({str(t).strip().lower() for t in syllabus_topics if str(t).strip()})
+    raw = json.dumps({"role": norm_role, "topics": norm_topics}, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def ask_ai(prompt, as_json=False):
     from google import genai
 
@@ -126,6 +134,8 @@ def user_progress_doc(username):
             "passed": [],
             "readiness_score": 0,
             "target_role": "",
+            "gap_key": "",
+            "gap_result": None,
         }
         db.user_progress.insert_one(doc)
     return doc
@@ -182,6 +192,7 @@ def my_syllabus():
         "has_custom": has_custom,
         "target_role": prog.get("target_role", ""),
         "readiness_score": prog.get("readiness_score", 0),
+        "gap_result": prog.get("gap_result"),
     })
 
 
@@ -200,6 +211,16 @@ def upload_syllabus():
         return jsonify({"error": 'Use this shape: {"topics": ["Python", "SQL"]}'}), 400
     topics = [t.strip() for t in topics]
     auth.save_user_syllabus_topics(topics)
+
+    # Clear cached gap result because the syllabus changed
+    user = auth.current_user()
+    if user:
+        user_progress_doc(user)
+        get_db().user_progress.update_one(
+            {"username": user},
+            {"$set": {"gap_key": "", "gap_result": None}},
+        )
+
     return jsonify({"topics": topics, "has_custom": True})
 
 
@@ -207,6 +228,8 @@ def upload_syllabus():
 def analyze_gap():
     body = request.get_json(silent=True) or {}
     role = body.get("role", "")
+    force = bool(body.get("force", False))
+
     saved_topics = auth.get_user_syllabus_topics()
     raw_syllabus = body.get("syllabus")
     if isinstance(raw_syllabus, list):
@@ -226,6 +249,14 @@ def analyze_gap():
         if isinstance(matched_job, dict) else role
     )
 
+    gap_key = make_gap_key(role_label, syllabus_topics)
+    user = auth.current_user()
+    if user and not force:
+        prog = user_progress_doc(user)
+        cached = prog.get("gap_result")
+        if prog.get("gap_key") == gap_key and isinstance(cached, dict):
+            return jsonify({**cached, "cached": True})
+
     db_jobs = list(get_db().jobs.find({"role": role_label}, {"_id": 0}))
     job_context = {
         "role": role_label,
@@ -243,13 +274,17 @@ def analyze_gap():
         "outdated_skills (syllabus items not needed for this role)."
     )
 
-    def save_score(score):
-        user = auth.current_user()
+    def save_gap_result(payload):
         if user:
             user_progress_doc(user)
             get_db().user_progress.update_one(
                 {"username": user},
-                {"$set": {"readiness_score": score, "target_role": role_label}},
+                {"$set": {
+                    "readiness_score": payload.get("readiness_score", 0),
+                    "target_role": role_label,
+                    "gap_key": gap_key,
+                    "gap_result": payload,
+                }},
             )
 
     try:
@@ -260,13 +295,15 @@ def analyze_gap():
         have = len(covered)
         need = have + len(missing)
         score = round(100 * have / need) if need else 0
-        save_score(score)
-        return jsonify({
+        payload = {
             "covered_skills": covered,
             "missing_skills": missing,
             "outdated_skills": outdated,
             "readiness_score": score,
-        })
+            "backup": False,
+        }
+        save_gap_result(payload)
+        return jsonify(payload)
     except Exception as e:
         print("AI failed:", e)
         syllabus_items = syllabus_topics
@@ -278,21 +315,23 @@ def analyze_gap():
             outdated = [s for s in syllabus_items if s.lower() not in target_lower]
             need = len(target_skills)
             score = round(100 * len(covered) / need) if need else 0
-            save_score(score)
-            return jsonify({
+            payload = {
                 "covered_skills": covered,
                 "missing_skills": missing,
                 "outdated_skills": outdated,
                 "readiness_score": score,
                 "backup": True,
-            })
+            }
+            save_gap_result(payload)
+            return jsonify(payload)
 
         fb = get_db().fallback.find_one({"_id": "default"}, {"_id": 0}) or {}
         sample = fb.get("roles", {}).get(role_label, {
             "covered_skills": [], "missing_skills": [], "outdated_skills": [], "readiness_score": 0
         })
-        save_score(sample.get("readiness_score", 0))
-        return jsonify({**sample, "backup": True})
+        payload = {**sample, "backup": True}
+        save_gap_result(payload)
+        return jsonify(payload)
 
 
 def exam_mode(exam_date):
@@ -382,12 +421,15 @@ def check_proof():
     if r.get("passed") and t["id"] not in passed_set:
         bonus = 5
         new_score = min(100, int(prog.get("readiness_score", 0)) + bonus)
+        update_fields = {"readiness_score": new_score}
+        if isinstance(prog.get("gap_result"), dict):
+            update_fields["gap_result.readiness_score"] = new_score
         get_db().user_progress.update_one(
             {"username": user},
             {
                 "$addToSet": {"passed": t["id"]},
                 "$push": {"proofs": {"title": t["title"], "proof": proof}},
-                "$set": {"readiness_score": new_score},
+                "$set": update_fields,
             }
         )
     return jsonify({**r, "bonus": bonus})
