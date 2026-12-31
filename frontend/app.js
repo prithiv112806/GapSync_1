@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 let topic = null, script = [], index = 0, playing = false, warmup = false;
-let latestReadinessScore = 0, latestRole = "";
+let latestReadinessScore = 0, latestRole = "", savedSyllabusTopics = [];
 
 async function api(url, body) {
   const options = body ? {
@@ -38,6 +38,23 @@ function showScore(n) {
 function stopVoice() {
   playing = false;
   speechSynthesis.cancel();
+}
+
+function renderSyllabusStatus(topics, hasCustom) {
+  const input = $("syllabusFile");
+  if (!input || !input.parentElement) return;
+  let status = document.getElementById("syllabusStatus");
+  if (!status) {
+    status = document.createElement("small");
+    status.id = "syllabusStatus";
+    status.className = "muted";
+    status.style.display = "block";
+    input.parentElement.appendChild(status);
+  }
+  const count = Array.isArray(topics) ? topics.length : 0;
+  status.textContent = hasCustom
+    ? `Saved syllabus active (${count} topics) — stays until you upload a new file`
+    : `Default syllabus active (${count} topics) — upload a file to save your own`;
 }
 
 function openTask(t) {
@@ -86,6 +103,29 @@ async function loadRoles() {
     opt.value = "";
     opt.textContent = "Could not load roles";
     select.replaceChildren(opt);
+  }
+}
+
+async function loadSavedSyllabusState() {
+  try {
+    const data = await api("/my-syllabus");
+    savedSyllabusTopics = Array.isArray(data?.topics) ? data.topics : [];
+    if (data?.target_role) {
+      latestRole = data.target_role;
+      const select = $("role");
+      if (select) {
+        const match = Array.from(select.options).find(
+          o => o.value === data.target_role || o.textContent === data.target_role
+        );
+        if (match) select.value = match.value;
+      }
+    }
+    if (typeof data?.readiness_score === "number") {
+      showScore(data.readiness_score);
+    }
+    renderSyllabusStatus(savedSyllabusTopics, Boolean(data?.has_custom));
+  } catch (_) {
+    // Ignore if unauthenticated; api() handles redirect
   }
 }
 
@@ -146,9 +186,9 @@ async function refreshPlan() {
   openTask(tasks[0]);
 }
 
-async function uploadSyllabus() {
+async function uploadSyllabusIfSelected() {
   const file = $("syllabusFile").files[0];
-  if (!file) return "";
+  if (!file) return null; // புது file இல்லை என்றால் server-ல் சேமித்த syllabus-ஐயே பயன்படுத்தும்
   const form = new FormData();
   form.append("file", file);
   const r = await fetch("/upload-syllabus", {
@@ -163,7 +203,10 @@ async function uploadSyllabus() {
   if (r.status === 413) throw new Error("File is too big (100 KB limit).");
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || "Upload failed.");
-  return Array.isArray(data.topics) ? data.topics.join(", ") : "";
+  savedSyllabusTopics = Array.isArray(data.topics) ? data.topics : [];
+  renderSyllabusStatus(savedSyllabusTopics, true);
+  $("syllabusFile").value = "";
+  return savedSyllabusTopics;
 }
 
 $("go").onclick = async () => {
@@ -172,8 +215,11 @@ $("go").onclick = async () => {
   latestRole = $("role").selectedOptions?.[0]?.textContent || role;
   $("go").textContent = "Thinking...";
   try {
-    const syllabus = await uploadSyllabus();
-    const g = await api("/analyze-gap", { role, syllabus });
+    const uploadedTopics = await uploadSyllabusIfSelected();
+    const payload = uploadedTopics
+      ? { role, syllabus: uploadedTopics }
+      : { role };
+    const g = await api("/analyze-gap", payload);
     list("covered", g?.covered_skills);
     list("missing", g?.missing_skills);
     list("outdated", g?.outdated_skills);
@@ -344,4 +390,7 @@ $("logoutBtn").onclick = async () => {
   window.location.replace("/login.html");
 };
 
-loadRoles();
+(async function init() {
+  await loadRoles();
+  await loadSavedSyllabusState();
+})();

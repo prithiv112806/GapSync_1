@@ -148,15 +148,6 @@ def app_page():
     return app.send_static_file("app.html")
 
 
-@app.post("/logout")
-def logout():
-    if hasattr(auth, "logout_user"):
-        auth.logout_user()
-    elif hasattr(auth, "clear_session"):
-        auth.clear_session()
-    return jsonify({"ok": True})
-
-
 @app.get("/jobs")
 def get_jobs():
     raw_jobs = load_jobs()
@@ -177,6 +168,23 @@ def roles():
     return jsonify(sorted({r["role"] for r in rows if r.get("role")}))
 
 
+@app.get("/my-syllabus")
+def my_syllabus():
+    user = auth.current_user()
+    if not user:
+        return jsonify({"error": "Please log in first."}), 401
+    doc = get_db().syllabi.find_one({"username": user}, {"_id": 0, "topics": 1})
+    has_custom = bool(doc and isinstance(doc.get("topics"), list))
+    topics = doc["topics"] if has_custom else auth.get_user_syllabus_topics()
+    prog = user_progress_doc(user)
+    return jsonify({
+        "topics": topics,
+        "has_custom": has_custom,
+        "target_role": prog.get("target_role", ""),
+        "readiness_score": prog.get("readiness_score", 0),
+    })
+
+
 @app.post("/upload-syllabus")
 def upload_syllabus():
     file = request.files.get("file")
@@ -192,14 +200,23 @@ def upload_syllabus():
         return jsonify({"error": 'Use this shape: {"topics": ["Python", "SQL"]}'}), 400
     topics = [t.strip() for t in topics]
     auth.save_user_syllabus_topics(topics)
-    return jsonify({"topics": topics})
+    return jsonify({"topics": topics, "has_custom": True})
 
 
 @app.post("/analyze-gap")
 def analyze_gap():
     body = request.get_json(silent=True) or {}
     role = body.get("role", "")
-    syllabus = body.get("syllabus") or ", ".join(auth.get_user_syllabus_topics())
+    saved_topics = auth.get_user_syllabus_topics()
+    raw_syllabus = body.get("syllabus")
+    if isinstance(raw_syllabus, list):
+        syllabus_topics = [str(t).strip() for t in raw_syllabus if str(t).strip()]
+    elif isinstance(raw_syllabus, str) and raw_syllabus.strip():
+        syllabus_topics = [t.strip() for t in raw_syllabus.split(",") if t.strip()]
+    else:
+        syllabus_topics = saved_topics
+
+    syllabus = ", ".join(syllabus_topics)
 
     raw_jobs = load_jobs()
     matched_job = find_job_by_role(role, raw_jobs)
@@ -252,7 +269,7 @@ def analyze_gap():
         })
     except Exception as e:
         print("AI failed:", e)
-        syllabus_items = [s.strip() for s in syllabus.split(",") if s.strip()]
+        syllabus_items = syllabus_topics
         syllabus_lower = {s.lower() for s in syllabus_items}
         if target_skills:
             covered = [s for s in target_skills if s.lower() in syllabus_lower]
